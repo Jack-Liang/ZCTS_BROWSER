@@ -42,6 +42,10 @@ CLASS zcl_cts002_tr_imp_dtfile DEFINITION
 
     METHODS ensure_in_buffer
       RAISING zcx_cts002_data_error.
+
+    METHODS tp_output_tail
+      IMPORTING it_stdout       TYPE STANDARD TABLE
+      RETURNING VALUE(rv_text)  TYPE string.
 ENDCLASS.
 
 
@@ -295,7 +299,6 @@ CLASS ZCL_CTS002_TR_IMP_DTFILE IMPLEMENTATION.
     ENDIF.
     DATA lv_tp_ret TYPE stpa-retcode.
     DATA lt_stdout TYPE STANDARD TABLE OF tpstdout.
-    DATA ls_stdout TYPE tpstdout.
     DATA lt_request_in TYPE tmsbuffers.
     DATA lt_request_out TYPE stms_wbo_requests.
 
@@ -335,8 +338,8 @@ CLASS ZCL_CTS002_TR_IMP_DTFILE IMPLEMENTATION.
 *       is_batch                   =
 *       it_requests                =
 *       it_clients                 =
-*      IMPORTING
-*       ev_tp_ret_code             =
+      IMPORTING
+        ev_tp_ret_code             = lv_tp_ret
 *       ev_tp_alog                 =
 *       ev_tp_slog                 =
 *       ev_tp_pid                  =
@@ -363,18 +366,14 @@ CLASS ZCL_CTS002_TR_IMP_DTFILE IMPLEMENTATION.
 
     ENDIF.
 
+    " tp rc > 0004 means the import really failed (0008 = errors during
+    " import, 0012 = cancelled, ...). Before, ev_tp_ret_code was commented
+    " out, so lv_tp_ret stayed '0000' and this check never fired: a failed
+    " import was reported to the caller as success.
     IF lv_tp_ret > '0004'.
-      DATA lv_out TYPE c LENGTH 160.
-      LOOP AT lt_stdout INTO ls_stdout.
-        CLEAR lv_out.
-        lv_out = ls_stdout.
-        IF lv_out IS NOT INITIAL.
-          EXIT.
-        ENDIF.
-      ENDLOOP.
       RAISE EXCEPTION TYPE zcx_cts002_data_error
         EXPORTING
-          descr = |Import { mv_request } failed, tp rc={ lv_tp_ret }: { lv_out }|.
+          descr = |Import { mv_request } into { lv_sys_name } failed, tp rc={ lv_tp_ret }: { tp_output_tail( lt_stdout ) }|.
     ENDIF.
 
 
@@ -417,6 +416,7 @@ CLASS ZCL_CTS002_TR_IMP_DTFILE IMPLEMENTATION.
     DATA lv_sysnam    TYPE tmssysnam.
     DATA lv_retcode   TYPE stpa-retcode.
     DATA ls_alert     TYPE stmscalert.
+    DATA lv_detail    TYPE string.
 
     read_tms_buffer( IMPORTING et_tmsbuff = lt_tmsbuffer ).
 
@@ -462,13 +462,63 @@ CLASS ZCL_CTS002_TR_IMP_DTFILE IMPLEMENTATION.
     ENDIF.
 
     IF lv_retcode > '0004'.
+      " TMS often returns an empty alert text - do not end the message
+      " with a dangling colon, name the likely reason instead
+      lv_detail = ls_alert-text.
+      IF lv_detail IS INITIAL.
+        lv_detail = |TMS returned no error text - cofile/data of { mv_request } is probably missing on { lv_sysnam } (released and pushed?)|.
+      ENDIF.
       RAISE EXCEPTION TYPE zcx_cts002_data_error
         EXPORTING
-          descr = |ADDTOBUFFER { mv_request } failed (rc={ lv_retcode }): { ls_alert-text }|.
+          descr = |ADDTOBUFFER { mv_request } failed (rc={ lv_retcode }): { lv_detail }|.
     ENDIF.
 
     " note: do NOT verify via the TMSBUFFER table here - the DB cache
     " lags behind the physical buffer file. tp rc is authoritative.
+
+  ENDMETHOD.
+
+
+  METHOD tp_output_tail.
+    " tp writes the interesting part at the END of its stdout (the first
+    " line is just "START tp ..."), so hand back the last few lines.
+    DATA lv_line TYPE c LENGTH 255.
+    DATA lv_txt  TYPE string.
+    DATA lt_keep TYPE STANDARD TABLE OF string.
+    DATA lv_cnt  TYPE i.
+    DATA lv_from TYPE i.
+    FIELD-SYMBOLS <ls_out> TYPE tpstdout.
+
+    LOOP AT it_stdout ASSIGNING <ls_out>.
+      CLEAR lv_line.
+      lv_line = <ls_out>.
+      CONDENSE lv_line.
+      IF lv_line IS NOT INITIAL.
+        lv_txt = lv_line.
+        APPEND lv_txt TO lt_keep.
+      ENDIF.
+    ENDLOOP.
+
+    lv_cnt = lines( lt_keep ).
+    IF lv_cnt = 0.
+      rv_text = 'no tp output received'.
+      RETURN.
+    ENDIF.
+
+    IF lv_cnt > 5.
+      lv_from = lv_cnt - 4.
+    ELSE.
+      lv_from = 1.
+    ENDIF.
+
+    LOOP AT lt_keep INTO lv_txt FROM lv_from.
+      rv_text = COND string( WHEN rv_text IS INITIAL THEN lv_txt
+                             ELSE |{ rv_text } / { lv_txt }| ).
+    ENDLOOP.
+
+    IF strlen( rv_text ) > 400.
+      rv_text = rv_text(400) && `...`.
+    ENDIF.
 
   ENDMETHOD.
 ENDCLASS.
