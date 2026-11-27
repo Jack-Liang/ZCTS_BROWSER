@@ -20,6 +20,14 @@ TYPES: BEGIN OF ts_screen
       , END OF ts_screen
       .
 
+"--- log line: shown as a list when anything went wrong ----------------
+TYPES: BEGIN OF ts_log
+         , msgty TYPE symsgty
+         , text  TYPE string
+       , END OF ts_log
+       .
+TYPES tt_log TYPE STANDARD TABLE OF ts_log WITH DEFAULT KEY.
+
 DATA gs_scr TYPE ts_screen.
 
 TABLES sscrfields.

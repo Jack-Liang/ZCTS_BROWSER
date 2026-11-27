@@ -1,7 +1,7 @@
 *&---------------------------------------------------------------------*
-*& Report ZREP_CTS002_TRANSCOPY
-*&---------------------------------------------------------------------*
-*&
+*& 2026-11-27 error handling reworked: every failure names the step,
+*& the request, the return code and the text of the underlying
+*& CTS/RFC/tp error (see CLS01 header). Report is $TMP - no transport.
 *&---------------------------------------------------------------------*
 REPORT ZREP_CTS002_TRANSCOPY.
 
